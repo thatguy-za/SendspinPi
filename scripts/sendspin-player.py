@@ -121,6 +121,9 @@ class BluetoothVolumeController:
     Same interface as sendspin.hook_volume.HookVolumeController, plus monitoring, so changes made
     with the speaker's own buttons reach the Sendspin server."""
 
+    # get_state returns the saved level rather than reading the speaker (required since Sendspin 10)
+    reads_device_state = False
+
     def __init__(self, command, settings):  # command (the hook path) is not used
         self._settings = settings
         self._ctl = shutil.which("bluealsactl") or shutil.which("bluealsa-cli")
@@ -257,6 +260,18 @@ class BluetoothVolumeController:
                 LOG.debug("Volume check failed", exc_info=True)
 
 
+def _missing_members(controller):
+    """Parts of Sendspin's volume controller interface that `controller` lacks. A newer Sendspin may
+    add some, and a missing one would crash the player before it reaches the server."""
+    try:
+        from sendspin.volume_controller import VolumeController as proto
+    except ImportError:
+        return []
+    wanted = set(getattr(proto, "__annotations__", {}))
+    wanted.update(k for k, v in vars(proto).items() if callable(v) and not k.startswith("_"))
+    return sorted(k for k in wanted if not hasattr(controller, k))
+
+
 def main():
     try:
         manage_bt_audio_format()
@@ -267,6 +282,9 @@ def main():
         try:
             if not hasattr(cli, "HookVolumeController"):
                 raise AttributeError("this Sendspin version has no HookVolumeController")
+            missing = _missing_members(BluetoothVolumeController)
+            if missing:
+                raise AttributeError("this Sendspin version also needs: " + ", ".join(missing))
             cli.HookVolumeController = BluetoothVolumeController
         except Exception as exc:  # noqa: BLE001
             logging.getLogger("sendspinpi").warning(
